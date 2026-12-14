@@ -1,0 +1,60 @@
+name: redis-lab-solution
+
+# The API and worker use the same code, dependencies, configuration and images volume.
+x-backend: &backend
+  image: redis-lab-backend:solution
+  environment:
+    REDIS_URL: redis://redis:6379/0
+    UPLOAD_FOLDER: /app/images
+    STABILITY_KEY: ${STABILITY_KEY:?Set STABILITY_KEY in docker-lab/.env}
+    # The original lab has its optional GPT validation disabled.
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-unused}
+    PROFANITY_PROMPT_FILE: /app/profanity_prompt.txt
+  volumes:
+    - images:/app/images
+  depends_on:
+    redis:
+      condition: service_healthy
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  backend:
+    <<: *backend
+    build: ./backend
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
+
+  worker:
+    <<: *backend
+    pull_policy: never
+    command: ["python", "worker.py"]
+
+  frontend:
+    build: ./frontend
+    environment:
+      API_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8501}:8501"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  images:
+  redis_data:
